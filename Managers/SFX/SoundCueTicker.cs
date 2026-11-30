@@ -21,10 +21,12 @@ public sealed class SoundCueTicker : MonoBehaviour
     private int _attemptsLeft;
     private bool _failed;
     private bool _channelsPaused;
+    private bool _stopped;
     private double _lastTime;
 
     private void Update()
     {
+        OrphanPlaybacks.Reap();
         if (_failed)
         {
             return;
@@ -54,11 +56,24 @@ public sealed class SoundCueTicker : MonoBehaviour
 
             PlayState state = Director.state;
             double now = Director.time;
-            if (state == PlayState.Paused)
+
+            if (_stopped)
             {
-                SetPaused(true);
+                SetPaused(false);
+                Reap();
                 _lastTime = now;
                 return;
+            }
+
+            if (state == PlayState.Paused)
+            {
+                bool atEnd = Director.duration > 0d && now >= Director.duration - 0.001d;
+                if (!atEnd)
+                {
+                    SetPaused(true);
+                    _lastTime = now;
+                    return;
+                }
             }
 
             SetPaused(false);
@@ -66,6 +81,10 @@ public sealed class SoundCueTicker : MonoBehaviour
             if (state == PlayState.Playing || timeMoved)
             {
                 Tick((float)now, (float)_lastTime);
+            }
+            else
+            {
+                Reap();
             }
 
             _lastTime = now;
@@ -80,7 +99,7 @@ public sealed class SoundCueTicker : MonoBehaviour
 
     private void OnDestroy()
     {
-        StopAllCues();
+        DetachCues();
     }
 
     [HideFromIl2Cpp]
@@ -89,15 +108,19 @@ public sealed class SoundCueTicker : MonoBehaviour
         Director = director;
         BundleKey = bundleKey;
         _failed = false;
+        _stopped = false;
         _lastTime = director != null ? director.time : 0d;
-        StopAllCues();
         if (mute || director == null)
         {
+            StopAllCues();
             _pending = false;
             SoundCues = new List<SoundCue>();
             return;
         }
 
+        // on new motion don't cut the previous
+        // motion's sounds.
+        DetachCues();
         if (TryBind())
         {
             _pending = false;
@@ -114,6 +137,29 @@ public sealed class SoundCueTicker : MonoBehaviour
 
         _pending = true;
         _attemptsLeft = PendingFrames;
+    }
+    [HideFromIl2Cpp]
+    public void OnDirectorStopped()
+    {
+        _stopped = true;
+    }
+    [HideFromIl2Cpp]
+    private void DetachCues()
+    {
+        if (SoundCues == null)
+        {
+            return;
+        }
+
+        for (int i = 0; i < SoundCues.Count; i++)
+        {
+            SoundCue cue = SoundCues[i];
+            OrphanPlaybacks.Add(cue.Playback);
+            cue.Playback = null;
+            SoundCues[i] = cue;
+        }
+
+        _channelsPaused = false;
     }
 
     [HideFromIl2Cpp]
@@ -166,7 +212,6 @@ public sealed class SoundCueTicker : MonoBehaviour
         for (int i = 0; i < SoundCues.Count; i++)
         {
             SoundCue cue = SoundCues[i];
-            // Only cues the clock just reached. A director already past a clip does not replay it.
             bool reached = time >= cue.StartTime && cue.StartTime + 0.05f >= previousTime;
             if (!cue.Triggered && reached)
             {
@@ -174,7 +219,20 @@ public sealed class SoundCueTicker : MonoBehaviour
                 cue.Playback = FMODAudioUtil.Play(cue.WavData, cue.ClipIn, volume);
                 SoundCues[i] = cue;
             }
+        }
 
+        Reap();
+    }
+
+    /// <summary>
+    /// Releases cues whose audio has finished. A clip is NOT cut at the end of its
+    /// Timeline clip (or the Timeline itself); it plays until the audio data ends.
+    /// </summary>
+    private void Reap()
+    {
+        for (int i = 0; i < SoundCues.Count; i++)
+        {
+            SoundCue cue = SoundCues[i];
             ActivePlayback playback = cue.Playback;
             if (!cue.Triggered || playback == null)
             {
@@ -182,9 +240,7 @@ public sealed class SoundCueTicker : MonoBehaviour
             }
 
             bool playing = playback.IsPlaying();
-            bool durationElapsed = cue.Duration > 0f && time >= cue.StartTime + cue.Duration;
-            bool finished = playback.HeardPlaying && !playing;
-            if (durationElapsed || finished)
+            if (playback.HeardPlaying && !playing)
             {
                 playback.Release();
                 cue.Playback = null;

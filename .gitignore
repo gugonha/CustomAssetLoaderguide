@@ -1,4 +1,5 @@
 .vscode/
+.vs/
 obj/
 Release/
 .editorconfig

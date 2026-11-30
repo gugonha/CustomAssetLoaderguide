@@ -17,6 +17,50 @@ public struct SoundCue
 }
 
 /// <summary>
+/// Playbacks whose ticker was re-armed (new motion) or destroyed while audio was still playing.
+/// They finish on their own and are released here once FMOD reports them done.
+/// </summary>
+public static class OrphanPlaybacks
+{
+    private static readonly List<ActivePlayback> Items = new();
+
+    public static void Add(ActivePlayback playback)
+    {
+        if (playback == null)
+        {
+            return;
+        }
+        playback.SetPaused(false);
+        Items.Add(playback);
+        BundleLog.Verbose("[TimelineSfx] clip left playing past its timeline; it will finish on its own.");
+    }
+
+    public static void Reap()
+    {
+        for (int i = Items.Count - 1; i >= 0; i--)
+        {
+            ActivePlayback playback = Items[i];
+            bool playing = playback.IsPlaying();
+            if (playback.HeardPlaying && !playing)
+            {
+                playback.Release();
+                Items.RemoveAt(i);
+            }
+        }
+    }
+
+    public static void ReleaseAll()
+    {
+        foreach (ActivePlayback playback in Items)
+        {
+            playback.Release();
+        }
+
+        Items.Clear();
+    }
+}
+
+/// <summary>
 /// A Core sound this plugin created. Releasing it does not touch Studio events.
 /// </summary>
 public sealed class ActivePlayback
@@ -41,8 +85,8 @@ public sealed class ActivePlayback
             return false;
         }
 
-        Channel.isPlaying(out bool playing);
-        if (playing)
+        FMOD.RESULT result = Channel.isPlaying(out bool playing);
+        if (playing || result != FMOD.RESULT.OK)
         {
             HeardPlaying = true;
         }

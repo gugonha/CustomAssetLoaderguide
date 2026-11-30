@@ -158,6 +158,7 @@ public static class BundleManager
     private static void UnloadLoadedModBundles()
     {
         TimelineSfxLibrary.Clear();
+        OrphanPlaybacks.ReleaseAll();
         foreach (KeyValuePair<string, AssetBundle> pair in LoadedBundles)
         {
             AssetBundle bundle = pair.Value;

@@ -90,7 +90,8 @@ public static class TimelineSfxPatches
         try
         {
             SoundCueTicker ticker = __instance.GetComponent<SoundCueTicker>();
-            ticker?.StopAllCues();
+            // Let clips that already started finish.
+            ticker?.OnDirectorStopped();
         }
         catch (Exception ex)
         {
